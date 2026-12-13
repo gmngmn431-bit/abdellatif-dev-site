@@ -1,5 +1,5 @@
-/* Service Worker — Abdellatif Dev (v3-safe) */
-const CACHE_NAME = 'abdellatif-dev-cache-v3';
+/* Service Worker — Abdellatif Dev (v4) */
+const CACHE_NAME = 'abdellatif-dev-cache-v4';
 
 const PRECACHE_ASSETS = [
   './',
@@ -7,11 +7,7 @@ const PRECACHE_ASSETS = [
   'i18n.json',
   'manifest.json',
   'icon.svg',
-  'icon-maskable.svg',
-  'icon-192.png',
-  'icon-512.png',
-  'icon-maskable-192.png',
-  'icon-maskable-512.png'
+  'icon-maskable.svg'
 ];
 
 function isBypassedUrl(url) {
@@ -21,12 +17,8 @@ function isBypassedUrl(url) {
   // 1. استثناء صفحات الإدارة تماماً
   if (path.includes('admin.html') || path.includes('/admin')) return true;
 
-  // 2. استثناء استدعاءات Supabase والمصادقة
-  if (u.hostname.includes('supabase.co')) {
-    if (path.includes('/auth/') || path.includes('/rest/v1/profiles') || path.includes('/functions/v1/')) {
-      return true;
-    }
-  }
+  // 2. لا تُخزّن أبداً ردود Supabase (REST/Auth/Functions/Storage)
+  if (u.hostname.includes('supabase.co')) return true;
 
   // 3. استثناء ملفات التحميل الضخمة لتجنب استهلاك مساحة التخزين
   if (/\.(apk|xapk|zip|exe|msi|rar|7z|tar\.gz|apks|apkm)$/i.test(path)) {
@@ -61,12 +53,32 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function isHtmlRequest(req) {
+  const u = new URL(req.url);
+  return req.mode === 'navigate' || u.pathname.endsWith('/') ||
+    u.pathname.toLowerCase().endsWith('.html');
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   if (isBypassedUrl(req.url)) {
     return; // تمرير مباشر للشبكة
+  }
+
+  /* HTML: الشبكة أولاً حتى لا يعلق المستخدم على نسخة قديمة، والكاش احتياط */
+  if (isHtmlRequest(req)) {
+    event.respondWith(
+      fetch(req).then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const copy = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return networkResponse;
+      }).catch(() => caches.match(req).then((cached) => cached || caches.match('index.html')))
+    );
+    return;
   }
 
   event.respondWith(
